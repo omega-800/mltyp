@@ -35,6 +35,25 @@
 
 #let vec-scale(a, s) = a.map(v => v * s)
 
+// squared Euclidean distance between two equal-length vectors
+#let sq-dist(a, b) = vec-norm2(vec-sub(a, b))
+
+// index of the minimum element of an array of numbers
+#let argmin-index(distances) = {
+  let bi = 0
+  for i in range(1, distances.len()) {
+    if distances.at(i) < distances.at(bi) {
+      bi = i
+    }
+  }
+  bi
+}
+
+// assign each row of X to the nearest center; returns a labels array
+#let assign-centers(X, centers) = {
+  X.map(p => argmin-index(centers.map(c => sq-dist(p, c))))
+}
+
 #let vec-op(a, b, f) = a.zip(b).map(p => f(p.at(0), p.at(1)))
 
 #let m-transpose(m) = {
@@ -98,6 +117,128 @@
 #let accuracy-score(ypred, ytrue) = {
   let n = ytrue.len()
   ytrue.zip(ypred).filter(p => p.at(0) == p.at(1)).len() / n
+}
+
+// Sorted list of the distinct values appearing in `a` (numbers or strings).
+#let unique-sorted(a) = {
+  let seen = ()
+  for v in a {
+    if seen.filter(x => x == v).len() == 0 {
+      seen += (v,)
+    }
+  }
+  seen.sorted()
+}
+
+// Confusion matrix: rows = true classes, columns = predicted classes.
+// Returns a matrix (array of rows). `labels` optionally fixes the class order.
+#let confusion-matrix(ytrue, ypred, labels: none) = {
+  let classes = if labels == none { unique-sorted(ytrue + ypred) } else { labels }
+  classes.map(a =>
+    classes.map(p =>
+      ytrue.zip(ypred).filter(pp => pp.at(0) == a and pp.at(1) == p).len()
+    )
+  )
+}
+
+// Precision / recall curve for a binary classifier, sorted by descending
+// score. Returns (precision, recall, thresholds). Like sklearn, a terminal
+// point (precision=1, recall=0) is appended.
+#let precision-recall-curve(ytrue, proba, pos-label: 1.0) = {
+  let n = ytrue.len()
+  let np = ytrue.filter(v => v == pos-label).len()
+  let asc = range(n).map(i => (proba.at(i), ytrue.at(i))).sorted()
+  let ordered = range(n).map(i => asc.at(n - 1 - i))
+  let tp = 0
+  let fp = 0
+  let prec = ()
+  let rec = ()
+  let thr = ()
+  let i = 0
+  while i < n {
+    let score = ordered.at(i).at(0)
+    let j = i
+    while j < n and calc.abs(ordered.at(j).at(0) - score) < 1e-12 {
+      if ordered.at(j).at(1) == pos-label { tp += 1 } else { fp += 1 }
+      j += 1
+    }
+    thr += (score,)
+    prec += (tp / (tp + fp),)
+    rec += (tp / np,)
+    i = j
+  }
+  (precision: prec + (1.0,), recall: rec + (0.0,), thresholds: thr)
+}
+
+// Area under the ROC curve for a binary classifier (Mann-Whitney U via
+// trapezoidal integration over the ranked scores). Range [0, 1].
+#let roc-auc-score(ytrue, proba, pos-label: 1.0) = {
+  let n = ytrue.len()
+  let np = ytrue.filter(v => v == pos-label).len()
+  let nn = n - np
+  if np == 0 or nn == 0 {
+    return 0.0
+  }
+  let asc = range(n).map(i => (proba.at(i), ytrue.at(i))).sorted()
+  let ordered = range(n).map(i => asc.at(n - 1 - i))
+  let tp = 0
+  let fp = 0
+  let prev-fpr = 0.0
+  let prev-tpr = 0.0
+  let auc = 0.0
+  let i = 0
+  while i < n {
+    let score = ordered.at(i).at(0)
+    let j = i
+    while j < n and calc.abs(ordered.at(j).at(0) - score) < 1e-12 {
+      if ordered.at(j).at(1) == pos-label { tp += 1 } else { fp += 1 }
+      j += 1
+    }
+    let fpr = fp / nn
+    let tpr = tp / np
+    auc += (tpr + prev-tpr) / 2.0 * (fpr - prev-fpr)
+    prev-fpr = fpr
+    prev-tpr = tpr
+    i = j
+  }
+  auc
+}
+
+// Per-class precision / recall / f1 / support plus macro and weighted
+// averages. Returns a dict with a `classes` array and summary entries.
+#let classification-report(ytrue, ypred, labels: none) = {
+  let classes = if labels == none { unique-sorted(ytrue + ypred) } else { labels }
+  let rows = ()
+  for c in classes {
+    let tp = ytrue.zip(ypred).filter(pp => pp.at(0) == c and pp.at(1) == c).len()
+    let fp = ytrue.zip(ypred).filter(pp => pp.at(0) != c and pp.at(1) == c).len()
+    let fn = ytrue.zip(ypred).filter(pp => pp.at(0) == c and pp.at(1) != c).len()
+    let support = ytrue.filter(v => v == c).len()
+    let prec = if tp + fp == 0 { 0.0 } else { tp / (tp + fp) }
+    let rec = if tp + fn == 0 { 0.0 } else { tp / (tp + fn) }
+    let f1 = if prec + rec == 0 { 0.0 } else { 2 * prec * rec / (prec + rec) }
+    rows += ((class: c, precision: prec, recall: rec, f1: f1, support: support),)
+  }
+  let n = ytrue.len()
+  let macro = (
+    precision: vec-mean(rows.map(r => r.precision)),
+    recall: vec-mean(rows.map(r => r.recall)),
+    f1: vec-mean(rows.map(r => r.f1)),
+    support: n,
+  )
+  let w = rows.map(r => r.support / n)
+  let weighted = (
+    precision: vec-dot(rows.map(r => r.precision), w),
+    recall: vec-dot(rows.map(r => r.recall), w),
+    f1: vec-dot(rows.map(r => r.f1), w),
+    support: n,
+  )
+  (
+    classes: rows,
+    accuracy: accuracy-score(ypred, ytrue),
+    macro-avg: macro,
+    weighted-avg: weighted,
+  )
 }
 
 // Solve A x = b for a square n x n matrix A via Gaussian elimination with
@@ -461,6 +602,65 @@
 }
 
 // ----------------------------------------------------------------------------
+// Gaussian Naive Bayes
+// ----------------------------------------------------------------------------
+
+#let gaussian-naive-bayes(var-smoothing: 1e-9) = {
+  let fit-impl = (x, y) => {
+    let classes = unique-sorted(y)
+    let stats = classes.map(c => {
+      let idx = y.enumerate().filter(it => it.at(1) == c).map(it => it.at(0))
+      let cx = idx.map(i => x.at(i))
+      let cnt = idx.len()
+      let means = col-means(cx)
+      let vars = range(x.at(0).len()).map(j => {
+        let mu = means.at(j)
+        vec-sum(cx.map(row => (row.at(j) - mu) * (row.at(j) - mu))) / cnt
+      })
+      (class: c, prior: cnt / y.len(), means: means, vars: vars)
+    })
+    let log-posterior = (row, st) => {
+      let acc = calc.log(st.prior)
+      for j in range(row.len()) {
+        let var = st.vars.at(j) + var-smoothing
+        let mu = st.means.at(j)
+        acc += -0.5 * calc.log(2 * calc.pi * var) - (row.at(j) - mu) * (row.at(j) - mu) / (2 * var)
+      }
+      acc
+    }
+    let proba = (v) => {
+      let Xs = as-matrix(v)
+      Xs.map(row => {
+        let logs = stats.map(st => log-posterior(row, st))
+        let mx = logs.fold(-1e300, calc.max)
+        let exps = logs.map(l => calc.exp(l - mx))
+        let total = vec-sum(exps)
+        exps.map(e => e / total)
+      })
+    }
+    let predict = (v) => {
+      let Xs = as-matrix(v)
+      Xs.map(row => {
+        let logs = stats.map(st => log-posterior(row, st))
+        let best = 0
+        for k in range(1, logs.len()) {
+          if logs.at(k) > logs.at(best) { best = k }
+        }
+        stats.at(best).class
+      })
+    }
+    (
+      classes: classes,
+      stats: stats,
+      predict-proba: proba,
+      predict: predict,
+      score: (v, yv) => accuracy-score(predict(v), yv),
+    )
+  }
+  (fit: fit-impl,)
+}
+
+// ----------------------------------------------------------------------------
 // Pipelines
 // ----------------------------------------------------------------------------
 
@@ -576,4 +776,280 @@
     (train-idx: train-idx, test-idx: test-idx)
   })
   (r, folds)
+}
+
+// Cartesian product of parameter lists. `grid` is an array of (name, values)
+// pairs; returns an array of dicts, one per combination.
+#let cartesian(grid) = {
+  let combos = ((),)
+  for (name, values) in grid {
+    let next = ()
+    for combo in combos {
+      for v in values {
+        next += (combo + ((name, v),),)
+      }
+    }
+    combos = next
+  }
+  combos.map(pairs => {
+    let d = (:)
+    for (k, v) in pairs {
+      d.insert(k, v)
+    }
+    d
+  })
+}
+
+// Out-of-fold predictions via K-fold cross-validation.
+// `model` is an estimator constructor (a dict with `fit`). Returns
+// (new-rng, preds), where preds is aligned with the original X/y order.
+#let cross-val-predict(model, X, y, splits: 5, shuffle: false, rng: none) = {
+  let (r, folds) = k-fold(X.len(), splits: splits, shuffle: shuffle, rng: rng)
+  let preds = range(X.len()).map(v => 0.0)
+  for fold in folds {
+    let mx = (model.fit)(fold.train-idx.map(i => X.at(i)), fold.train-idx.map(i => y.at(i)))
+    let p = (mx.predict)(fold.test-idx.map(i => X.at(i)))
+    for k in range(fold.test-idx.len()) {
+      preds = arr-set(preds, fold.test-idx.at(k), p.at(k))
+    }
+  }
+  (r, preds)
+}
+
+// Exhaustive grid search over a parameter grid, scoring each combination with
+// K-fold cross-validation. `build-model` is a function taking a params dict and
+// returning an estimator constructor, e.g. `(p) => ridge(alpha: p.at("alpha"))`.
+// Returns (new-rng, (best-params, best-score, results)).
+#let grid-search-cv(build-model, param-grid, X, y, splits: 5, shuffle: false, rng: none, score-fn: none) = {
+  let (r, folds) = k-fold(X.len(), splits: splits, shuffle: shuffle, rng: rng)
+  let grid = ()
+  for (name, values) in param-grid {
+    grid += ((name, values),)
+  }
+  let combos = cartesian(grid)
+  let results = ()
+  for combo in combos {
+    let model = build-model(combo)
+    let scores = folds.map(fold => {
+      let mx = (model.fit)(fold.train-idx.map(i => X.at(i)), fold.train-idx.map(i => y.at(i)))
+      if score-fn == none {
+        (mx.score)(fold.test-idx.map(i => X.at(i)), fold.test-idx.map(i => y.at(i)))
+      } else {
+        (score-fn)((mx.predict)(fold.test-idx.map(i => X.at(i))), fold.test-idx.map(i => y.at(i)))
+      }
+    })
+    results += ((params: combo, mean-score: vec-mean(scores), scores: scores),)
+  }
+  let best = results.at(0)
+  for res in results {
+    if res.mean-score > best.mean-score {
+      best = res
+    }
+  }
+  (r, (best-params: best.params, best-score: best.mean-score, results: results))
+}
+
+// ----------------------------------------------------------------------------
+// Clustering
+// ----------------------------------------------------------------------------
+
+// Within-cluster sum of squares (k-means inertia / WCSS).
+#let wcss(X, labels, centers) = {
+  let sum = 0.0
+  for i in range(X.len()) {
+    sum += sq-dist(X.at(i), centers.at(labels.at(i)))
+  }
+  sum
+}
+
+// Mean silhouette score over all samples (range -1..1).
+#let silhouette-score(X, labels) = {
+  let n = X.len()
+  let scores = ()
+  for i in range(n) {
+    let li = labels.at(i)
+    let same = ()
+    for j in range(n) {
+      if j != i and labels.at(j) == li {
+        same += (sq-dist(X.at(i), X.at(j)),)
+      }
+    }
+    let a = if same.len() > 0 { vec-mean(same) } else { 0.0 }
+    let classes = unique-sorted(labels)
+    let b = 1e300
+    for c in classes {
+      if c != li {
+        let d = ()
+        for j in range(n) {
+          if labels.at(j) == c {
+            d += (sq-dist(X.at(i), X.at(j)),)
+          }
+        }
+        if d.len() > 0 {
+          b = calc.min(b, vec-mean(d))
+        }
+      }
+    }
+    if b == 1e300 {
+      b = 0.0
+    }
+    let denom = calc.max(a, b)
+    let s = if denom == 0 { 0.0 } else { (b - a) / denom }
+    scores += (s,)
+  }
+  vec-mean(scores)
+}
+
+// k-means++ center seeding. Returns (new-rng, initial-centers).
+#let kmeans-plus-plus(rng, X, k) = {
+  let r = rng
+  let tmp = suiji.choice-f(r, range(X.len()))
+  r = tmp.at(0)
+  let centers = (X.at(tmp.at(1)),)
+  for _ in range(1, k) {
+    let d2 = X.map(p => {
+      let best = 1e300
+      for c in centers {
+        best = calc.min(best, sq-dist(p, c))
+      }
+      best
+    })
+    let total = vec-sum(d2)
+    if total == 0 {
+      total = 1
+    }
+    let tmp = suiji.uniform-f(r, low: 0.0, high: total)
+    r = tmp.at(0)
+    let u = tmp.at(1)
+    let acc = 0.0
+    let pick = d2.len() - 1
+    for i in range(d2.len()) {
+      acc += d2.at(i)
+      if acc >= u {
+        pick = i
+        break
+      }
+    }
+    centers += (X.at(pick),)
+  }
+  (r, centers)
+}
+
+// k-means clustering. Returns (new-rng, fitted), where fitted exposes:
+//   centers, labels, inertia (WCSS), n-iters, predict (single row), score.
+#let k-means(X, k, iters: 300, tol: 1e-4, init: "k-means++", rng: none) = {
+  let r = rng
+  if r == none {
+    r = suiji.gen-rng-f(0)
+  }
+  let centers = {
+    if init == "k-means++" {
+      let (r2, c) = kmeans-plus-plus(r, X, k)
+      r = r2
+      c
+    } else {
+      let (r2, ids) = suiji.shuffle-f(r, range(X.len()))
+      r = r2
+      ids.slice(0, k).map(i => X.at(i))
+    }
+  }
+  let n = X.len()
+  let labels = range(n).map(v => 0)
+  let used = 0
+  while used < iters {
+    let new-labels = assign-centers(X, centers)
+    let new-centers = range(k).map(c => {
+      let pts = ()
+      for i in range(n) {
+        if new-labels.at(i) == c {
+          pts += (X.at(i),)
+        }
+      }
+      if pts.len() == 0 {
+        centers.at(c)
+      } else {
+        col-means(pts)
+      }
+    })
+    let changed = 0
+    for i in range(n) {
+      if new-labels.at(i) != labels.at(i) {
+        changed += 1
+      }
+    }
+    centers = new-centers
+    labels = new-labels
+    used += 1
+    if changed == 0 {
+      break
+    }
+  }
+  let inertia = wcss(X, labels, centers)
+  (
+    r,
+    (
+      centers: centers,
+      labels: labels,
+      inertia: inertia,
+      n-iters: used,
+      predict: (v) => argmin-index(centers.map(c => sq-dist(v, c))),
+      score: (v) => (-(inertia)),
+    ),
+  )
+}
+
+
+// Generate synthetic Gaussian blobs. `centers` may be an int (number of
+// clusters) or an array of center points. Returns (new-rng, (x, y, centers)).
+#let make-blobs(n-samples: 100, n-features: 2, centers: none, cluster-std: 1.0,
+    center-box: (-10.0, 10.0), shuffle: true, rng: none) = {
+  let r = rng
+  if r == none {
+    r = suiji.gen-rng-f(0)
+  }
+  let nfeat = n-features
+  let ctrs = ()
+  let k = 0
+  if type(centers) == int or type(centers) == none {
+    k = if type(centers) == int { centers } else { calc.min(3, n-samples) }
+    for _ in range(k) {
+      let pt = ()
+      for _ in range(nfeat) {
+        let tmp = suiji.uniform-f(r, low: center-box.at(0), high: center-box.at(1))
+        r = tmp.at(0)
+        pt += (tmp.at(1),)
+      }
+      ctrs += (pt,)
+    }
+  } else if type(centers) == array {
+    k = centers.len()
+    ctrs = centers
+  }
+  let stds = {
+    if type(cluster-std) == array {
+      cluster-std
+    } else {
+      range(k).map(v => cluster-std)
+    }
+  }
+  let X = ()
+  let y = ()
+  for _ in range(n-samples) {
+    let tmp = suiji.choice-f(r, range(k))
+    r = tmp.at(0)
+    let c = tmp.at(1)
+    let pt = ()
+    for j in range(nfeat) {
+      let tmp = suiji.normal-f(r, loc: ctrs.at(c).at(j), scale: stds.at(c))
+      r = tmp.at(0)
+      pt += (tmp.at(1),)
+    }
+    X += (pt,)
+    y += (c,)
+  }
+  if shuffle {
+    (r, X) = suiji.shuffle-f(r, X)
+    (r, y) = suiji.shuffle-f(r, y)
+  }
+  (r, (x: X, y: y, centers: ctrs))
 }

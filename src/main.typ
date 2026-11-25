@@ -1,4 +1,4 @@
-#import "mltyp.typ": standard-scaler, min-max-scaler, robust-scaler, polynomial-features, linear-regression, ridge, lasso, logistic-regression, make-pipeline, train-test-split, k-fold, r_squared, accuracy-score, mean-squared-error
+#import "mltyp.typ": standard-scaler, min-max-scaler, robust-scaler, polynomial-features, linear-regression, ridge, lasso, logistic-regression, gaussian-naive-bayes, make-pipeline, train-test-split, k-fold, cross-val-predict, grid-search-cv, confusion-matrix, precision-recall-curve, roc-auc-score, classification-report, k-means, kmeans-plus-plus, wcss, silhouette-score, make-blobs, r_squared, accuracy-score, mean-squared-error
 #import "deps.typ": *
 
 = mltyp — demo
@@ -72,3 +72,48 @@
 == KFold (3 folds on 6 samples)
 #let (_, folds) = k-fold(6, splits: 3, shuffle: true, rng: suiji.gen-rng-f(7))
 #show-head("kfold", folds)
+
+== Confusion matrix
+#let cm = confusion-matrix(yc, (log.predict)(Xc))
+#show-head("cm", cm)
+
+== Precision-recall curve
+#let pr = precision-recall-curve(yc, (log.predict-proba)(Xc))
+#show-head("pr precision", pr.precision)
+#show-head("pr recall", pr.recall)
+
+== ROC AUC
+#show-head("roc auc", roc-auc-score(yc, (log.predict-proba)(Xc)))
+
+== Classification report
+#show-head("report", classification-report(yc, (log.predict)(Xc)))
+
+== Gaussian Naive Bayes
+#let nb = (gaussian-naive-bayes().fit)(Xc, yc)
+#show-head("nb classes", nb.classes)
+#show-head("nb pred", (nb.predict)(Xc))
+#show-head("nb proba", (nb.predict-proba)(((3.0, 3.0), (5.0, 4.0))))
+#show-head("nb acc", (nb.score)(Xc, yc))
+
+== Cross-val predict
+#let (_, cvp) = cross-val-predict(logistic-regression(lr: 0.3, iters: 2000), Xc, yc, splits: 3, shuffle: true, rng: suiji.gen-rng-f(11))
+#show-head("cvp", cvp)
+#show-head("cvp acc", accuracy-score(cvp, yc))
+
+== Grid search CV
+#let gs = (grid-search-cv((p) => logistic-regression(lr: p.at("lr"), iters: p.at("iters")), (lr: (0.1, 0.3), iters: (500, 2000)), Xc, yc, splits: 3, shuffle: true, rng: suiji.gen-rng-f(13))).at(1)
+#show-head("gs best-params", gs.best-params)
+#show-head("gs best-score", gs.best-score)
+== Clustering
+
+#let blobs = (make-blobs(n-samples: 80, n-features: 2, centers: 3, cluster-std: 0.6, rng: suiji.gen-rng-f(7))).at(1)
+#let Xb = blobs.x
+#let km = (k-means(Xb, 3, rng: suiji.gen-rng-f(11))).at(1)
+#show-head("blobs centers", blobs.centers)
+#show-head("kmeans centers", km.centers)
+#show-head("inertia (WCSS)", km.inertia)
+#show-head("wcss()", wcss(Xb, km.labels, km.centers))
+#show-head("silhouette", silhouette-score(Xb, km.labels))
+#show-head("predict row", (km.predict)((2.0, 3.0)))
+#let kpp = (kmeans-plus-plus(suiji.gen-rng-f(3), Xb, 3)).at(1)
+#show-head("kmeans++ centers", kpp)
