@@ -1,4 +1,4 @@
-#import "mltyp.typ": standard-scaler, min-max-scaler, robust-scaler, polynomial-features, linear-regression, ridge, lasso, logistic-regression, gaussian-naive-bayes, make-pipeline, train-test-split, k-fold, cross-val-predict, grid-search-cv, confusion-matrix, precision-recall-curve, roc-auc-score, classification-report, k-means, kmeans-plus-plus, wcss, silhouette-score, make-blobs, r_squared, accuracy-score, mean-squared-error
+#import "mltyp.typ": standard-scaler, min-max-scaler, robust-scaler, polynomial-features, linear-regression, ridge, lasso, logistic-regression, gaussian-naive-bayes, make-pipeline, train-test-split, k-fold, cross-val-predict, grid-search-cv, confusion-matrix, precision-recall-curve, roc-auc-score, classification-report, k-means, kmeans-plus-plus, wcss, silhouette-score, make-blobs, r_squared, accuracy-score, mean-squared-error, decision-tree-regressor, decision-tree-classifier, random-forest-regressor, ada-boost-regressor, voting-classifier, voting-regressor, stratified-k-fold, random-forest-classifier, k-neighbors-classifier, make-moons, make-iris, make-circles, make-gaussian-quantiles, make-multilabel-classification, make-biclusters, make-checkerboard
 #import "deps.typ": *
 
 = mltyp — demo
@@ -117,3 +117,55 @@
 #show-head("predict row", (km.predict)((2.0, 3.0)))
 #let kpp = (kmeans-plus-plus(suiji.gen-rng-f(3), Xb, 3)).at(1)
 #show-head("kmeans++ centers", kpp)
+
+== Trees + ensembles
+#let dtc = (decision-tree-classifier(max-depth: 6).fit)(Xc, yc)
+#show-head("dtc acc", (dtc.score)(Xc, yc))
+#show-head("dtc importances", dtc.feature-importances)
+
+#let dtr = (decision-tree-regressor(max-depth: 6).fit)(X, y)
+#show-head("dtr pred", (dtr.predict)(((6.0, 5.0), (7.0, 8.0))))
+#show-head("dtr R2", (dtr.score)(X, y))
+
+#let rf = (random-forest-regressor(n-estimators: 20, rng: suiji.gen-rng-f(3)).fit)(X, y)
+#show-head("rf R2", (rf.score)(X, y))
+#show-head("rf importances", rf.feature-importances)
+
+#let ab = (ada-boost-regressor(n-estimators: 15, rng: suiji.gen-rng-f(5)).fit)(X, y)
+#show-head("adaboost R2", (ab.score)(X, y))
+
+== Voting ensembles
+#let vc = (voting-classifier((logistic-regression(lr: 0.2, iters: 800), decision-tree-classifier(max-depth: 5))).fit)(Xc, yc)
+#show-head("voting-classifier acc", (vc.score)(Xc, yc))
+
+#let vr = (voting-regressor((ridge(alpha: 0.1), decision-tree-regressor(max-depth: 5))).fit)(X, y)
+#show-head("voting-regressor R2", (vr.score)(X, y))
+
+== Stratified KFold
+#let (_, skf) = stratified-k-fold(8, (0,0,0,0,1,1,1,1), splits: 2)
+#show-head("stratified fold0 test", skf.at(0).test-idx)
+#show-head("stratified fold0 train", skf.at(0).train-idx)
+
+== Synthetic datasets
+#let ir = (make-iris()).at(1)
+#show-head("iris shape", (ir.data.len(), ir.data.at(0).len()))
+#show-head("iris target-names", ir.target-names)
+#let (_, moons) = make-moons(n-samples: 60, noise: 0.1, rng: suiji.gen-rng-f(21))
+#show-head("make-moons", (moons.x.len(), moons.y.at(0)))
+#let (_, circ) = make-circles(n-samples: 60, factor: 0.5, rng: suiji.gen-rng-f(22))
+#show-head("make-circles", (circ.x.len(), circ.y.at(0)))
+#let (_, gq) = make-gaussian-quantiles(n-samples: 40, n-features: 2, n-classes: 3, rng: suiji.gen-rng-f(23))
+#show-head("make-gaussian-quantiles classes", gq.y.slice(0, 8))
+#let (_, ml) = make-multilabel-classification(n-samples: 20, n-features: 6, n-classes: 4, n-labels: 2, rng: suiji.gen-rng-f(24))
+#show-head("make-multilabel y[0]", ml.y.at(0))
+#let (_, bi) = make-biclusters(shape: (8, 10), n-clusters: 2, rng: suiji.gen-rng-f(25))
+#show-head("make-biclusters", (bi.data.len(), bi.data.at(0).len(), bi.rows.len()))
+#let (_, cb) = make-checkerboard(shape: (8, 10), n-clusters: 2, rng: suiji.gen-rng-f(26))
+#show-head("make-checkerboard", (cb.data.len(), cb.data.at(0).len()))
+
+== Classifiers on iris
+#let (_, isplit) = train-test-split(ir.data, ir.target, test-size: 0.4, rng: suiji.gen-rng-f(27))
+#let rfc = (random-forest-classifier(n-estimators: 20, max-depth: 4, rng: suiji.gen-rng-f(28)).fit)(isplit.train-x, isplit.train-y)
+#show-head("random-forest-classifier acc", (rfc.score)(isplit.test-x, isplit.test-y))
+#let knn = (k-neighbors-classifier(n-neighbors: 5, weights: "distance").fit)(isplit.train-x, isplit.train-y)
+#show-head("k-neighbors-classifier acc", (knn.score)(isplit.test-x, isplit.test-y))

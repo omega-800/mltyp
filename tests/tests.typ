@@ -1,4 +1,4 @@
-#import "../src/mltyp.typ": standard-scaler, min-max-scaler, robust-scaler, polynomial-features, linear-regression, ridge, lasso, logistic-regression, gaussian-naive-bayes, make-pipeline, train-test-split, k-fold, cross-val-predict, grid-search-cv, confusion-matrix, precision-recall-curve, roc-auc-score, classification-report, shuffle, shuffle-indices, quantile, cartesian, accuracy-score, k-means, kmeans-plus-plus, wcss, silhouette-score, make-blobs
+#import "../src/mltyp.typ": standard-scaler, min-max-scaler, robust-scaler, polynomial-features, linear-regression, ridge, lasso, logistic-regression, gaussian-naive-bayes, make-pipeline, train-test-split, k-fold, cross-val-predict, grid-search-cv, confusion-matrix, precision-recall-curve, roc-auc-score, classification-report, shuffle, shuffle-indices, quantile, cartesian, accuracy-score, k-means, kmeans-plus-plus, wcss, silhouette-score, make-blobs, decision-tree-regressor, decision-tree-classifier, random-forest-regressor, ada-boost-regressor, voting-classifier, voting-regressor, stratified-k-fold, random-forest-classifier, k-neighbors-classifier, make-moons, make-iris, make-circles, make-gaussian-quantiles, make-multilabel-classification, make-biclusters, make-checkerboard, unique-sorted
 #import "../src/deps.typ": *
 
 // exact linear relationship y = 1 + 3*x1 - 2*x2
@@ -219,4 +219,75 @@
 
 // 24. k-means++ returns exactly k centers.
 #assert((kmeans-plus-plus(suiji.gen-rng-f(3), X2, 3)).at(1).len() == 3)
+
+== Trees + ensembles
+#let y2 = X2.map(row => 1 + 3 * row.at(0) - 2 * row.at(1))
+#let yc2 = (0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+#let Xc2 = ((1.0, 2.0), (2.0, 1.0), (2.0, 3.0), (4.0, 2.0), (5.0, 4.0), (3.0, 5.0))
+#let dtc2 = (decision-tree-classifier(max-depth: 6).fit)(Xc2, yc2)
+#assert((dtc2.score)(Xc2, yc2) >= 0.5)
+#let dtr2 = (decision-tree-regressor(max-depth: 6).fit)(X2, y2)
+#assert((dtr2.score)(X2, y2) >= 0.9)
+#let rf2 = (random-forest-regressor(n-estimators: 20, rng: suiji.gen-rng-f(3)).fit)(X2, y2)
+#assert((rf2.score)(X2, y2) >= 0.8)
+#assert(rf2.feature-importances.len() == X2.at(0).len())
+#let ab2 = (ada-boost-regressor(n-estimators: 15, rng: suiji.gen-rng-f(5)).fit)(X2, y2)
+#assert((ab2.score)(X2, y2) >= 0.5)
+
+== Voting
+#let vc2 = (voting-classifier((logistic-regression(lr: 0.2, iters: 800), decision-tree-classifier(max-depth: 5))).fit)(Xc2, yc2)
+#assert((vc2.score)(Xc2, yc2) >= 0.5)
+#let vr2 = (voting-regressor((ridge(alpha: 0.1), decision-tree-regressor(max-depth: 5))).fit)(X2, y2)
+#assert((vr2.score)(X2, y2) >= 0.8)
+
+== Stratified KFold preserves class ratios
+#let (_, skf2b) = stratified-k-fold(6, (0, 0, 0, 1, 1, 1), splits: 2)
+#assert(skf2b.len() == 2)
+#for f in skf2b {
+  let n0 = f.test-idx.map(i => (0, 0, 0, 1, 1, 1).at(i)).filter(v => v == 0).len()
+  let n1 = f.test-idx.len() - n0
+  assert(n0 >= 1 and n1 >= 1)
+  assert(f.test-idx.len() + f.train-idx.len() == 6)
+  assert(f.test-idx.filter(i => f.train-idx.filter(j => j == i).len() > 0).len() == 0)
+}
+
+// 31. make-iris provides the full 150x4 dataset with 3 classes.
+#let iris = (make-iris()).at(1)
+#assert(iris.data.len() == 150)
+#assert(iris.data.at(0).len() == 4)
+#assert(iris.target-names.len() == 3)
+#assert(unique-sorted(iris.target) == (0, 1, 2))
+#assert(iris.target.len() == 150)
+
+// 32. make-moons / make-circles / make-gaussian-quantiles shapes.
+#let (_, mo) = make-moons(n-samples: 40, rng: suiji.gen-rng-f(31))
+#assert(mo.x.len() == 40 and mo.x.at(0).len() == 2)
+#assert(unique-sorted(mo.y) == (0.0, 1.0))
+#let (_, c1) = make-circles(n-samples: 40, rng: suiji.gen-rng-f(32))
+#assert(c1.x.len() == 40 and unique-sorted(c1.y) == (0.0, 1.0))
+#let (_, gq) = make-gaussian-quantiles(n-samples: 30, n-features: 2, n-classes: 3, rng: suiji.gen-rng-f(33))
+#assert(gq.x.len() == 30 and unique-sorted(gq.y) == (0, 1, 2))
+
+// 33. make-multilabel-classification: y rows are 0/1 indicators of length n-classes.
+#let (_, mlt) = make-multilabel-classification(n-samples: 20, n-features: 5, n-classes: 3, n-labels: 2, rng: suiji.gen-rng-f(34))
+#assert(mlt.x.len() == 20 and mlt.x.at(0).len() == 5)
+#assert(mlt.y.at(0).len() == 3)
+#assert(mlt.y.at(0).all(v => v == 0 or v == 1))
+
+// 34. make-biclusters / make-checkerboard shapes and cluster-group counts.
+#let (_, bic) = make-biclusters(shape: (8, 10), n-clusters: 2, rng: suiji.gen-rng-f(35))
+#assert(bic.data.len() == 8 and bic.data.at(0).len() == 10)
+#assert(bic.rows.len() == 2 and bic.cols.len() == 2)
+#assert(bic.rows.at(0).len() + bic.rows.at(1).len() == 8)
+#let (_, chk) = make-checkerboard(shape: (8, 10), n-clusters: 2, rng: suiji.gen-rng-f(36))
+#assert(chk.data.len() == 8 and chk.cols.len() == 2)
+
+// 35. random-forest-classifier and k-neighbors-classifier on iris.
+#let (_, isp) = train-test-split(iris.data, iris.target, test-size: 0.4, rng: suiji.gen-rng-f(37))
+#let rfc = (random-forest-classifier(n-estimators: 20, max-depth: 4, rng: suiji.gen-rng-f(38)).fit)(isp.train-x, isp.train-y)
+#assert((rfc.score)(isp.test-x, isp.test-y) >= 0.8)
+#assert(rfc.n-estimators == 20)
+#let knn = (k-neighbors-classifier(n-neighbors: 5, weights: "distance").fit)(isp.train-x, isp.train-y)
+#assert((knn.score)(isp.test-x, isp.test-y) >= 0.8)
+
 = All tests passed
